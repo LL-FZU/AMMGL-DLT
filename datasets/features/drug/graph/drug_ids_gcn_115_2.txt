@@ -1,0 +1,115 @@
+1-Methyl-4-Phenylpyridine
+17-Aag
+5alpha-Hydroxytriptolide
+6-Amino-2,3-Dihydro-3-Hydroxymethyl-1,4-Benzoxazine
+Ac1Q3Qwb
+Anisomycin
+Antimony
+Arsenic trioxide
+Artesunate
+Aspirin
+Astaxanthin
+Astragaloside Iv
+Atorvastatin
+Baicalein
+Baicalin
+Bakkenolide Iiia
+Berberine
+Beta-Asarone
+Beta-Elemene
+Bi-847325
+Bisphenol A
+Bleomycin
+Bufalin
+Bupivacaine
+Calcitriol
+Calycosin
+Carboplatin
+Cd(No3)2
+Chrysin
+Cisplatin
+Corylin
+Curcumin
+Cycloheximide
+Decitabine
+Deoxyelephantopin
+Dexamethasone
+Diamorphine
+Diethylstilbestrol (Des)
+Dimethylarsinic Acid
+Dioscin
+Doxorubicin
+Ef24
+Eleutheroside B1
+Enzalutamide
+Epoxyazadiradione
+Estrogen
+Everolimus
+Exendin-4
+Fenofibrate
+Fentanyl
+Gallic Acid
+Geniposide
+Genistein
+Ginsenoside Rg1
+Ginsenoside Rg3
+Glucose
+Hesperetin
+Hydrogen Peroxide
+Hyperoside
+Icariin
+Imatinib
+Isodeoxyelephantopin
+Isoliquiritigenin
+Isoprenaline
+Ivosidenib
+Ketamine
+Lentinan
+Levonorgestrel
+Ligustrazine
+Matrine
+Melatonin
+Metformin
+Methotrexate
+Methylprednisolone
+Monomethylarsonic Acid
+Myricetin
+Nimbolide
+Olaparib
+Oridonin
+Oxaliplatin
+Paclitaxel
+Palmitate
+Palmitic Acid
+Paraquat
+Peiminine
+Phenformin
+Pioglitazone
+Piplartine
+Platinum
+Pravastatin
+Progesterone
+Propofol
+Quercetin
+Resveratrol
+Risperidone
+Ruxolitinib
+Schisandrin B
+Sevoflurane
+Shikonin
+Silica
+Simvastatin
+Sinomenine
+Sinomenine Hydrochloride
+Sirolimus
+Sorafenib
+Stanolone
+Synthetic Preimplantation Factor
+Tamoxifen
+Tanshinone Iia
+Tetraarsenic Oxide
+Tretinoin
+Trichostatin A
+Triptolide
+Vorinostat
+Yk-4-279
