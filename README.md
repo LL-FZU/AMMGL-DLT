@@ -30,15 +30,6 @@ Default paths are configured relative to the repository root in
 pip install -r requirements.txt
 ```
 
-## Hyperparameter optimization
-
-```bash
-python code/tune.py --device cuda --output_dir results/tuning --n_trials 80
-```
-
-Each Optuna trial is evaluated using the fixed five-fold cross-validation
-protocol. The optimization objective is the mean of AUROC and AUPR.
-
 ## Model training
 
 ```bash
@@ -47,15 +38,6 @@ python code/train_gcn.py \
   --best_params results/tuning/best_params.json \
   --device cuda \
   --output_dir results/full_model
-```
-
-## Ablation analysis
-
-```bash
-python code/run_ablation.py \
-  --best_params results/tuning/best_params.json \
-  --device cuda \
-  --output_dir results/ablation
 ```
 
 ## Candidate ranking
