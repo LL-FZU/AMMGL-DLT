@@ -10,8 +10,6 @@ results/checkpoints/
 results/**/model_fold*.pt
 results/**/fold*_test_predictions.csv
 lnc-drug-1/
-对比实验/
-对比实验模型/
 
 *.log
 *.aux
