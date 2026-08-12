@@ -34,7 +34,7 @@ def evaluate_param_list(param_name, values, base_params, cfg, device, data):
                 data=data,
                 cfg=cfg,
                 device=device,
-                trial=None
+                trial=None,
             )
             auc_list.append(auc)
             aupr_list.append(aupr)
@@ -50,14 +50,16 @@ def evaluate_param_list(param_name, values, base_params, cfg, device, data):
             f"AUPR={aupr_mean:.4f}±{aupr_std:.4f}"
         )
 
-        records.append({
-            "param_name": param_name,
-            "param_value": value,
-            "auc_mean": auc_mean,
-            "auc_std": auc_std,
-            "aupr_mean": aupr_mean,
-            "aupr_std": aupr_std,
-        })
+        records.append(
+            {
+                "param_name": param_name,
+                "param_value": value,
+                "auc_mean": auc_mean,
+                "auc_std": auc_std,
+                "aupr_mean": aupr_mean,
+                "aupr_std": aupr_std,
+            }
+        )
 
     return pd.DataFrame(records)
 
@@ -98,22 +100,19 @@ def plot_sensitivity_4subplots(df_dict, output_path):
         yerr = df["auc_std"].tolist()
 
         ax.errorbar(
-            x, y, yerr=yerr,
+            x,
+            y,
+            yerr=yerr,
             marker="o",
             linewidth=1.8,
             markersize=5,
             capsize=3,
-            color="#1f77b4"
+            color="#1f77b4",
         )
 
         best_idx = int(np.argmax(y))
         ax.scatter(
-            [x[best_idx]],
-            [y[best_idx]],
-            color="red",
-            s=45,
-            zorder=3,
-            label="Best"
+            [x[best_idx]], [y[best_idx]], color="red", s=45, zorder=3, label="Best"
         )
 
         _format_axis(ax, param_name)
@@ -130,19 +129,19 @@ def main():
         "--best_params",
         type=str,
         default="./code/results/tuning/best_params.json",
-        help="Path to best_params.json"
+        help="Path to best_params.json",
     )
     parser.add_argument(
         "--output_dir",
         type=str,
         default="./results/sensitivity",
-        help="Directory to save sensitivity results"
+        help="Directory to save sensitivity results",
     )
     parser.add_argument(
         "--device",
         type=str,
         default="cuda" if torch.cuda.is_available() else "cpu",
-        help="cuda or cpu"
+        help="cuda or cpu",
     )
     args = parser.parse_args()
 
@@ -153,9 +152,6 @@ def main():
 
     base_params = best_info["params"]
 
-    # 建议取值：
-    # lr 依据 Optuna 搜索空间
-    # hidden_dim / dropout / gat_dropout 依据候选范围做单因素分析
     search_values = {
         "lr": [7e-5, 2e-4, 5e-4, 8e-4, 1.2e-3],
         "hidden_dim": [64, 128, 256],
@@ -181,7 +177,7 @@ def main():
             base_params=base_params,
             cfg=cfg,
             device=device,
-            data=data
+            data=data,
         )
         all_results[param_name] = df
         merged.append(df)
@@ -195,7 +191,9 @@ def main():
     merged_df.to_csv(merged_csv, index=False, encoding="utf-8-sig")
     print(f"[Saved] {merged_csv}")
 
-    fig_path_png = os.path.join(args.output_dir, "hyperparameter_sensitivity_4subplots.png")
+    fig_path_png = os.path.join(
+        args.output_dir, "hyperparameter_sensitivity_4subplots.png"
+    )
     plot_sensitivity_4subplots(all_results, fig_path_png)
     print(f"[Saved] {fig_path_png}")
 
