@@ -21,6 +21,7 @@ from config import Config
 from data.dataset import LncDrugDataset
 
 from data.graph_builder import GraphBuilder
+from data.propagation import context_inputs
 
 from models.full_model import FullModel
 
@@ -208,21 +209,18 @@ def main():
         verbose=False,
     )
 
-    lnc_homo_graph = builder.gip_builder.build_lnc_graph(
-        assoc, similarity_threshold=builder.similarity_threshold,
-    )
-
-    drug_homo_graph = builder.gip_builder.build_drug_graph(
-        assoc, similarity_threshold=builder.similarity_threshold,
-    )
-
-    all_pos_edges = np.where(assoc > 0)
-
-    lnc_adj = torch.from_numpy(lnc_homo_graph).float().to(device)
-
-    drug_adj = torch.from_numpy(drug_homo_graph).float().to(device)
-
-    train_ei = torch.from_numpy(np.stack(all_pos_edges, axis=0)).long().to(device)
+    mode = ckpt_meta.get("graph_cfg", {}).get("propagation", "legacy")
+    if mode in ("masked", "supported"):
+        matrix = torch.as_tensor(assoc, dtype=torch.float32, device=device)
+        lnc_adj, drug_adj, train_ei = context_inputs(
+            matrix, "full", builder.gip_builder.gamma, builder.similarity_threshold
+        )
+    else:
+        lnc_homo_graph = builder.gip_builder.build_lnc_graph(assoc, builder.similarity_threshold)
+        drug_homo_graph = builder.gip_builder.build_drug_graph(assoc, builder.similarity_threshold)
+        lnc_adj = torch.from_numpy(lnc_homo_graph).float().to(device)
+        drug_adj = torch.from_numpy(drug_homo_graph).float().to(device)
+        train_ei = torch.as_tensor(np.stack(np.where(assoc > 0)), device=device, dtype=torch.long)
 
     lnc_k = torch.from_numpy(lnc_kmer2vec).float().to(device)
 

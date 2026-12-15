@@ -47,6 +47,7 @@ class KFoldConfig:
 @dataclass
 class GraphConfig:
 
+    propagation: str = "masked"
     use_gip: bool = True
     gip_gamma: float = 1.0
 
@@ -162,6 +163,8 @@ class Config:
             d = json.load(f)
         cfg = cls()
 
+        if "graph" in d and "propagation" not in d["graph"]:
+            cfg.graph.propagation = "legacy"  # archived configurations
         for key, val in d.items():
             if key == "output_dir":
                 cfg.output_dir = val

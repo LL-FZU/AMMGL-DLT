@@ -1,6 +1,6 @@
 # AMMGL-DLT 实验说明
 
-本版基于 LL-FZU/AMMGL-DLT 的 7da177d。请在仓库根目录执行命令。已有训练结果应另行保存，新版脚本会拒绝向非空的训练目录写入。旧的 best_params.json 不参与新实验。原始模型和调参脚本可在上游历史版本中查阅。
+请在仓库根目录执行命令。已有训练结果应另行保存，新版脚本会拒绝向非空的训练目录写入。旧的 best_params.json 不参与新实验。原始模型和调参脚本可在上游历史版本中查阅。
 
 ## 快速检查
 
@@ -38,6 +38,43 @@ python code/train_gcn.py --seeds 42 123 2024 3407 2026 --output_dir results/main
                "learning_rate":0.0005, "batch_size":64}
 }
 ```
+
+## 图传播和目标边遮蔽
+
+本分支基于 bf9a5fa 的固定划分协议。训练、消融和敏感性脚本均支持 --propagation。新实验默认使用 masked。若加载含 graph 节但缺少 propagation 字段的旧配置，脚本沿用 legacy。可用命令行参数显式覆盖。模型类型与传播方式分别保存在 config.json 中。
+
+| 模式 | 用途 |
+|---|---|
+| legacy | 复现 bf9a5fa 中的稠密 GIP、关闭 GCN 残差、沿用原注意力 |
+| residual | 仅在 GCN 输出端加回 MAGIF 属性表示 |
+| supported | 在 residual 基础上，使用有共同关联依据的归一化 GIP 图和逐节点逐头的稳定注意力 |
+| masked | 在 supported 基础上，每次训练先遮掉当前批次的全部待预测配对，再重建两侧 GIP 和二部图 |
+
+训练时复制该折训练正例矩阵，把当前批次所有配对置零。未标注配对原本即为零，无需读取标签来选择要移除的边。监督标签保持不变。验证和测试使用该折全部训练正例，不加入验证或测试边。每批重建图会增加计算量，批大小也影响可用的上下文边数。避免将全部训练样本放进同一个批次做正式实验。
+
+对每侧二值关联谱，只有共享至少一个已知邻居的不同节点保留 GIP 相似度。每个节点添加权重为 1 的自环，使用对称归一化 D^(-1/2) A D^(-1/2)。无关联节点只传播自身特征。GCN 整个模块的输出加回 MAGIF 表示。GAT 依节点和注意力头分别计算 softmax，孤立节点不接收投影偏置产生的消息。仅 GCN、仅 GAT 对照采用同样的可用分支规则，属性模型不访问图。
+
+~~~bash
+python code/train_gcn.py --propagation legacy --seeds 42 123 2024 3407 2026 --output_dir results/legacy
+python code/train_gcn.py --propagation residual --seeds 42 123 2024 3407 2026 --output_dir results/residual
+python code/train_gcn.py --propagation supported --seeds 42 123 2024 3407 2026 --output_dir results/supported
+python code/train_gcn.py --propagation masked --seeds 42 123 2024 3407 2026 --output_dir results/repaired
+~~~
+
+supported 与 masked 之间仅改变训练时的目标边遮蔽。supported 同时修改建图和注意力计算，无法单独归因到其中任意一项。复查已看过的测试划分属于探索性分析。重新划分同一数据集仍是内部验证。
+
+## 关联频次对照和同药物排序
+
+~~~bash
+python code/degree_control.py results/repaired results/degrees
+python code/paired_comparison.py results/repaired results/degrees --output_dir results/paired_degrees
+python code/within_drug.py results/repaired results/within_full
+python code/within_drug.py results/degrees results/within_degrees
+~~~
+
+频次对照为逻辑回归。两端分别使用 log(1 + 训练正关联数) 和是否为零两个特征。为每条训练样本计算特征时先扣除该配对本身。验证和测试使用全部训练正例计数。只在验证集上按 F1 选择分类阈值。
+
+同药物分析在每个测试折内进行。all 限定药物相同，same_degree 进一步限定 lncRNA 训练正关联数相同，zero_degree 限定该数为零。每个分组必须同时包含已知正例和代理负例。对所有组内正负组合，正例得分较高计 1，持平计 0.5，较低计 0。每折按组合数量加权，最后对有可比组的折等权平均。near_ties 统计组内分数极差不超过 1e-6 的组数，与排序计算中严格相等的分数区别处理。不同组合会共享实体，不应把组合总数当成独立样本数。
 
 ## 输出与复核
 

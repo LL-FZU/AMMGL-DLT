@@ -14,6 +14,7 @@ class BipartiteHeteroGAT(nn.Module):
         num_heads: int = 4,
         dropout: float = 0.1,
         activation: str = "relu",
+        stable_attention: bool = False,
     ):
 
         super().__init__()
@@ -22,6 +23,7 @@ class BipartiteHeteroGAT(nn.Module):
             feat_dim % num_heads == 0
         ), f"feat_dim ({feat_dim}) 必须能被 num_heads ({num_heads}) 整除"
 
+        self.stable_attention = stable_attention
         self.feat_dim = feat_dim
 
         self.num_heads = num_heads
@@ -94,15 +96,20 @@ class BipartiteHeteroGAT(nn.Module):
 
         attn_score = (q_e * k_e).sum(dim=-1) * scale
 
-        attn_exp = torch.exp(attn_score - attn_score.max())
-
-        denom = torch.zeros(n_query, H, device=query.device, dtype=query.dtype)
-
-        denom.scatter_add_(0, query_idx.unsqueeze(1).expand(E, H), attn_exp)
-
-        denom = denom[query_idx] + 1e-9
-
-        attn_w = attn_exp / denom
+        idx = query_idx[:, None].expand(E, H)
+        denom = query.new_zeros((n_query, H))
+        if self.stable_attention:
+            # Each node/head has its own softmax, including very small logits.
+            maxima = torch.full_like(denom, -torch.inf)
+            maxima.scatter_reduce_(0, idx, attn_score.detach(), reduce="amax")
+            attn_exp = torch.exp(attn_score - maxima[query_idx])
+            denom.scatter_add_(0, idx, attn_exp)
+            attn_w = attn_exp / denom[query_idx]
+        else:
+            # Preserve the exact numerical behavior of earlier checkpoints.
+            attn_exp = torch.exp(attn_score - attn_score.max())
+            denom.scatter_add_(0, idx, attn_exp)
+            attn_w = attn_exp / (denom[query_idx] + 1e-9)
 
         attn_w = self.attn_drop(attn_w)
 
@@ -151,6 +158,10 @@ class BipartiteHeteroGAT(nn.Module):
 
         msg_lnc = self.act(self.lnc_out_proj(agg_lnc))
 
+        if self.stable_attention:
+            active = torch.zeros(N_lnc, dtype=torch.bool, device=edge_index.device)
+            active.index_fill_(0, lnc_idx_e, True)
+            msg_lnc = msg_lnc * active[:, None]
         z_lnc = self.lnc_norm(lnc_emb + msg_lnc)
 
         Q_drug = self.drug_Q(drug_emb).view(N_drug, H, d)
@@ -172,6 +183,10 @@ class BipartiteHeteroGAT(nn.Module):
 
         msg_drug = self.act(self.drug_out_proj(agg_drug))
 
+        if self.stable_attention:
+            active = torch.zeros(N_drug, dtype=torch.bool, device=edge_index.device)
+            active.index_fill_(0, drug_idx_e, True)
+            msg_drug = msg_drug * active[:, None]
         z_drug = self.drug_norm(drug_emb + msg_drug)
 
         return z_lnc, z_drug

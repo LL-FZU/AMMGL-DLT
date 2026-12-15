@@ -25,6 +25,18 @@ python code/paired_comparison.py results/main results/ablations/structure/gcn_al
 
 By default training uses CUDA when available. Use `--device cpu` to force CPU. The paired example compares the full model with its GCN-only ablation. Independent methods must first run on the exported partitions.
 
+## Graph training and diagnostics
+
+New runs default to **--propagation masked**. Before each training step, remove the queried batch from the training matrix and derive both the GIP graphs and bipartite edges again. Evaluation uses the full training context. Off-diagonal GIP edges require a shared neighbor. Self-loops, symmetric normalization and a residual path preserve node attributes. Attention uses a separate softmax per destination and head. Use legacy, residual and supported for stepwise comparisons. A config containing an older graph section without a propagation field defaults to legacy.
+
+Check how much ranking can be explained by endpoint degrees alone. The logistic control removes each training pair from its own degree counts. The conditional comparison restricts ranking to each drug, optionally matching the lncRNA training degree.
+
+~~~bash
+python code/degree_control.py results/main results/degrees
+python code/within_drug.py results/main results/within_full
+python code/within_drug.py results/degrees results/within_degrees
+~~~
+
 ## Protocol
 
 - For each seed, draw a unique 1:1 pool from the complement of all known positives and partition both classes into five outer folds. Each pair is tested once in that repeat. Each outer development set has its own 75:25 training/validation split.

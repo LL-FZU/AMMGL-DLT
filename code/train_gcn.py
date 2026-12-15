@@ -13,6 +13,7 @@ from sklearn.metrics import (average_precision_score, f1_score, matthews_corrcoe
 from torch.utils.data import DataLoader, TensorDataset
 
 from config import Config
+from data.propagation import MODES, context_inputs
 from data import LncDrugDataset, GraphBuilder
 from models import BaselineModel, FullModel, GATOnlyModel, GCNModel
 from models.concat import NoMAGIFConcatModel
@@ -99,6 +100,10 @@ class GCNTrainer:
             raise ValueError("Repeated CV requires shuffled folds")
 
     def make_model(self, graph):
+        g = self.cfg.graph
+        if g.propagation not in MODES:
+            raise ValueError(f"Unknown propagation mode: {g.propagation}")
+        supported = g.propagation in ("supported", "masked")
         m = self.cfg.model
         params = {name + "_dim": x.shape[1] for name, x in zip(FEATURES, self.features)}
         params.update(hidden_dim=m.hidden_dim, activation=m.activation,
@@ -108,7 +113,11 @@ class GCNTrainer:
             params["feat_dim"] = m.magif_out_dim
         if self.kind in ("gcn", "full"):
             params["gcn_num_layers"] = m.gcn_num_layers
+            if g.propagation != "legacy":
+                params["use_residual"] = True
         if self.kind in ("gat_only", "full"):
+            if supported:
+                params["stable_attention"] = True
             params.update(gat_num_heads=m.gat_num_heads, gat_dropout=m.gat_dropout)
         model = MODELS[self.kind](**params).to(self.device)
         if self.kind in ("baseline", "concat"):
@@ -116,6 +125,16 @@ class GCNTrainer:
 
             def forward(i, j):
                 return model(a[i], b[i], c[j], d[j])
+        elif supported:
+            matrix = torch.as_tensor(graph["train_association_matrix"], device=self.device)
+            args = (matrix, self.kind, g.gip_gamma, g.similarity_threshold)
+            fixed = context_inputs(*args)
+
+            def forward(i, j):
+                # Evaluation always uses only the original training positives.
+                hide = model.training and g.propagation == "masked"
+                inputs = context_inputs(*args, exclude=(i, j)) if hide else fixed
+                return model(*self.features, *inputs, i, j)
         else:
             inputs = list(self.features)
             if self.kind in ("gcn", "full"):
@@ -240,6 +259,7 @@ class GCNTrainer:
 
 
 def common_args(parser, default_dir):
+    parser.add_argument("--propagation", choices=MODES, help="Graph protocol (default masked for new runs)")
     parser.add_argument("--config", help="Optional fixed Config JSON")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--output_dir", default=default_dir)
@@ -252,6 +272,8 @@ def common_args(parser, default_dir):
 
 def configurations(args):
     base = Config.load(args.config) if args.config else Config()
+    if getattr(args, "propagation", None):
+        base.graph.propagation = args.propagation
     seeds = args.seeds or [args.seed if args.seed is not None else base.kfold.random_state]
     if len(set(seeds)) != len(seeds):
         raise ValueError("Repeat seeds must be distinct")

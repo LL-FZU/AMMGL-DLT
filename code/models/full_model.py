@@ -30,6 +30,7 @@ class FullModel(nn.Module):
         activation: str = "relu",
         use_residual: bool = False,
         decoder_num_layers: int = 2,
+        stable_attention: bool = False,
     ):
 
         super().__init__()
@@ -62,6 +63,7 @@ class FullModel(nn.Module):
         self.hetero_gat = BipartiteHeteroGAT(
             feat_dim=feat_dim,
             num_heads=gat_num_heads,
+            stable_attention=stable_attention,
             dropout=gat_dropout,
             activation=activation,
         )
