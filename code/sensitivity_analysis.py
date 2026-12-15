@@ -1,202 +1,90 @@
-import os
-import sys
-import json
+"""One-factor-at-a-time diagnostics with fixed inner validation pairs."""
 import argparse
-from copy import deepcopy
+import copy
+from pathlib import Path
 
-import numpy as np
-import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import torch
+import pandas as pd
 
-sys.path.insert(0, os.path.dirname(__file__))
+from train_gcn import GCNTrainer, common_args, configurations
 
-from config import get_default_config
-from tune import load_data_once, run_fold
+GRID = {
+    "hidden_dim": [32, 64, 128, 256, 512],
+    "gcn_num_layers": [1, 2, 3, 4],
+    "gat_num_heads": [1, 2, 4, 8, 16],
+    "dropout": [0., .1, .2, .3, .4, .5],
+}
+TITLES = ["Hidden dimension", "GCN layers", "Attention heads", "Dropout"]
 
 
-def evaluate_param_list(param_name, values, base_params, cfg, device, data):
+def vary(base, factor, value):
+    cfg = copy.deepcopy(base)
+    if factor == "hidden_dim":
+        cfg.model.hidden_dim = cfg.model.magif_out_dim = value
+    elif factor == "dropout":
+        # FullModel uses one rate for fusion, GCN and decoder, plus GAT attention.
+        cfg.model.gcn_dropout = cfg.model.gat_dropout = cfg.model.magif_dropout = value
+    else:
+        setattr(cfg.model, factor, value)
+    return cfg
+
+
+def plot(summary, root):
+    fig, axes = plt.subplots(2, 2, figsize=(9, 6.3), layout="constrained")
+    for ax, name, title in zip(axes.flat, GRID, TITLES):
+        data = summary[summary.factor == name].sort_values("value")
+        x = list(range(len(data)))
+        for key, label, color, marker in [("auc", "AUROC", "#275A92", "o"),
+                                           ("aupr", "AUPR", "#B84F25", "s")]:
+            y, sd = data[key + "_mean"], data[key + "_sd"]
+            ax.plot(x, y, color=color, marker=marker, label=label, markersize=4)
+            ax.fill_between(x, y - sd, y + sd, alpha=.13, color=color)
+        ax.set_xticks(x, [f"{v:g}" for v in data.value])
+        ax.set(xlabel=title, ylabel="Validation score")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="y", alpha=.25)
+    axes[0, 0].legend(frameon=False, fontsize=9)
+    for suffix in ("pdf", "png"):
+        fig.savefig(root / ("sensitivity." + suffix), dpi=300)
+    plt.close(fig)
+
+
+def run(args, grid=GRID):
+    root = Path(args.output_dir)
     records = []
-
-    for value in values:
-        params = deepcopy(base_params)
-        params[param_name] = value
-
-        auc_list = []
-        aupr_list = []
-
-        print(f"\n[Running] {param_name} = {value}")
-
-        for fold_idx in range(cfg.kfold.n_splits):
-            auc, aupr = run_fold(
-                params=params,
-                fold_idx=fold_idx,
-                data=data,
-                cfg=cfg,
-                device=device,
-                trial=None,
-            )
-            auc_list.append(auc)
-            aupr_list.append(aupr)
-
-        auc_mean = float(np.mean(auc_list))
-        auc_std = float(np.std(auc_list))
-        aupr_mean = float(np.mean(aupr_list))
-        aupr_std = float(np.std(aupr_list))
-
-        print(
-            f"[Result] {param_name}={value} | "
-            f"AUROC={auc_mean:.4f}±{auc_std:.4f} | "
-            f"AUPR={aupr_mean:.4f}±{aupr_std:.4f}"
-        )
-
-        records.append(
-            {
-                "param_name": param_name,
-                "param_value": value,
-                "auc_mean": auc_mean,
-                "auc_std": auc_std,
-                "aupr_mean": aupr_mean,
-                "aupr_std": aupr_std,
-            }
-        )
-
-    return pd.DataFrame(records)
-
-
-def _format_axis(ax, param_name):
-    title_map = {
-        "lr": "Learning rate",
-        "hidden_dim": "Hidden dimension",
-        "dropout": "Dropout",
-        "gat_dropout": "GAT dropout",
-    }
-    xlabel_map = {
-        "lr": "Learning rate",
-        "hidden_dim": "Hidden dimension",
-        "dropout": "Dropout",
-        "gat_dropout": "GAT dropout",
-    }
-
-    ax.set_title(title_map.get(param_name, param_name))
-    ax.set_xlabel(xlabel_map.get(param_name, param_name))
-    ax.set_ylabel("Mean AUROC")
-    ax.grid(True, linestyle="--", alpha=0.4)
-
-    if param_name == "lr":
-        ax.ticklabel_format(style="sci", axis="x", scilimits=(0, 0))
-
-
-def plot_sensitivity_4subplots(df_dict, output_path):
-    fig, axes = plt.subplots(2, 2, figsize=(10, 8), dpi=220)
-    axes = axes.flatten()
-
-    plot_order = ["lr", "hidden_dim", "dropout", "gat_dropout"]
-
-    for ax, param_name in zip(axes, plot_order):
-        df = df_dict[param_name]
-        x = df["param_value"].tolist()
-        y = df["auc_mean"].tolist()
-        yerr = df["auc_std"].tolist()
-
-        ax.errorbar(
-            x,
-            y,
-            yerr=yerr,
-            marker="o",
-            linewidth=1.8,
-            markersize=5,
-            capsize=3,
-            color="#1f77b4",
-        )
-
-        best_idx = int(np.argmax(y))
-        ax.scatter(
-            [x[best_idx]], [y[best_idx]], color="red", s=45, zorder=3, label="Best"
-        )
-
-        _format_axis(ax, param_name)
-        ax.legend(frameon=False, fontsize=8)
-
-    plt.tight_layout()
-    plt.savefig(output_path, bbox_inches="tight")
-    plt.close()
-
-
-def main():
-    parser = argparse.ArgumentParser(description="Hyperparameter sensitivity analysis")
-    parser.add_argument(
-        "--best_params",
-        type=str,
-        default="./code/results/tuning/best_params.json",
-        help="Path to best_params.json",
-    )
-    parser.add_argument(
-        "--output_dir",
-        type=str,
-        default="./results/sensitivity",
-        help="Directory to save sensitivity results",
-    )
-    parser.add_argument(
-        "--device",
-        type=str,
-        default="cuda" if torch.cuda.is_available() else "cpu",
-        help="cuda or cpu",
-    )
-    args = parser.parse_args()
-
-    os.makedirs(args.output_dir, exist_ok=True)
-
-    with open(args.best_params, "r", encoding="utf-8") as f:
-        best_info = json.load(f)
-
-    base_params = best_info["params"]
-
-    search_values = {
-        "lr": [7e-5, 2e-4, 5e-4, 8e-4, 1.2e-3],
-        "hidden_dim": [64, 128, 256],
-        "dropout": [0.0, 0.1, 0.2, 0.3],
-        "gat_dropout": [0.0, 0.1, 0.2, 0.3],
-    }
-
-    cfg = get_default_config()
-    cfg.training.device = args.device
-    cfg.training.seed = 42
-    device = torch.device(args.device)
-
-    print("[Info] Loading data...")
-    data = load_data_once(cfg)
-
-    all_results = {}
-    merged = []
-
-    for param_name, values in search_values.items():
-        df = evaluate_param_list(
-            param_name=param_name,
-            values=values,
-            base_params=base_params,
-            cfg=cfg,
-            device=device,
-            data=data,
-        )
-        all_results[param_name] = df
-        merged.append(df)
-
-        csv_path = os.path.join(args.output_dir, f"{param_name}_sensitivity.csv")
-        df.to_csv(csv_path, index=False, encoding="utf-8-sig")
-        print(f"[Saved] {csv_path}")
-
-    merged_df = pd.concat(merged, ignore_index=True)
-    merged_csv = os.path.join(args.output_dir, "sensitivity_summary.csv")
-    merged_df.to_csv(merged_csv, index=False, encoding="utf-8-sig")
-    print(f"[Saved] {merged_csv}")
-
-    fig_path_png = os.path.join(
-        args.output_dir, "hyperparameter_sensitivity_4subplots.png"
-    )
-    plot_sensitivity_4subplots(all_results, fig_path_png)
-    print(f"[Saved] {fig_path_png}")
+    for base in configurations(args):
+        seed = base.kfold.random_state
+        cache = {}
+        expected = None
+        for factor, values in grid.items():
+            for value in values:
+                cfg = vary(base, factor, value)
+                key = tuple(vars(cfg.model).items())
+                if key not in cache:
+                    cfg.output_dir = str(root / f"seed_{seed}" / f"{factor}_{value}")
+                    trainer = GCNTrainer(cfg, "full", args.device, verbose=False)
+                    rows = trainer.train(validation_only=True)["fold_metrics"]
+                    hashes = [r["split_sha256"] for r in rows]
+                    if expected is not None and hashes != expected:
+                        raise RuntimeError("Validation pairs changed during the sweep")
+                    expected = hashes
+                    cache[key] = (rows, cfg.output_dir)
+                rows, source = cache[key]
+                records.extend(dict(factor=factor, value=value, source=source, **r) for r in rows)
+                print(f"Validation complete: seed={seed} {factor}={value}", flush=True)
+    df = pd.DataFrame(records)
+    df.to_csv(root / "validation_folds.csv", index=False)
+    summary = df.groupby(["factor", "value"], as_index=False).agg(
+        auc_mean=("val_auc", "mean"), auc_sd=("val_auc", "std"),
+        aupr_mean=("val_aupr", "mean"), aupr_sd=("val_aupr", "std"),
+        n=("fold", "size"))
+    summary.to_csv(root / "sensitivity.csv", index=False)
+    plot(summary, root)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    common_args(parser, "results/sensitivity")
+    run(parser.parse_args())

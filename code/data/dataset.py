@@ -113,10 +113,11 @@ class LncDrugDataset:
         if lnc_ids_kmer != lnc_ids_pseknc:
 
             warnings.warn(
-                "Warning: lncRNA kmer2vec 和 PseKNC 的 ID 顺序不一致，将使用 kmer2vec 的 ID 作为参考"
+                "Warning: lncRNA kmer2vec 和 PseKNC 的 ID 顺序不一致，将分别按 ID 对齐"
             )
 
         self.lnc_ids = lnc_ids_kmer
+        self._pseknc_ids = lnc_ids_pseknc
 
     def _load_drug_features(self, maccs_dir: str, graph_dir: str):
 
@@ -143,10 +144,11 @@ class LncDrugDataset:
         if drug_ids_maccs != drug_ids_graph:
 
             warnings.warn(
-                "Warning: drug MACCS 和 graph embedding 的 ID 顺序不一致，将使用 MACCS 的 ID 作为参考"
+                "Warning: drug MACCS 和 graph embedding 的 ID 顺序不一致，将分别按 ID 对齐"
             )
 
         self.drug_ids = drug_ids_maccs
+        self._graph_ids = drug_ids_graph
 
     def _load_association_matrix(self, csv_path: str):
 
@@ -202,7 +204,7 @@ class LncDrugDataset:
 
         id2row_kmer = {id_: i for i, id_ in enumerate(self.lnc_ids)}
 
-        id2row_pseknc = {id_: i for i, id_ in enumerate(self.lnc_ids)}
+        id2row_pseknc = {id_: i for i, id_ in enumerate(self._pseknc_ids)}
 
         D_kmer = self.lnc_kmer2vec.shape[1]
 
@@ -258,7 +260,7 @@ class LncDrugDataset:
 
         id2row_maccs = {id_: i for i, id_ in enumerate(self.drug_ids)}
 
-        id2row_graph = {id_: i for i, id_ in enumerate(self.drug_ids)}
+        id2row_graph = {id_: i for i, id_ in enumerate(self._graph_ids)}
 
         D_maccs = self.drug_maccs.shape[1]
 

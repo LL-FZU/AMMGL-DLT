@@ -65,7 +65,7 @@ class ModelConfig:
 
     gcn_hidden_dim: int = 128
     gcn_num_layers: int = 2
-    gcn_dropout: float = 0.05
+    gcn_dropout: float = 0.1
 
     gat_hidden_dim: int = 128
     gat_num_heads: int = 4
@@ -90,13 +90,13 @@ class TrainingConfig:
 
     optimizer: str = "adam"
 
-    use_scheduler: bool = True
+    use_scheduler: bool = False
     scheduler_type: str = "cosine"
     scheduler_patience: int = 10
 
     use_early_stopping: bool = True
     early_stopping_patience: int = 20
-    early_stopping_metric: str = "auc"
+    early_stopping_metric: str = "aupr"
 
     device: str = "cuda"
 

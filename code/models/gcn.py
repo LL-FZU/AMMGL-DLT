@@ -68,83 +68,25 @@ class GCN(nn.Module):
 
         super().__init__()
 
-        assert num_layers in [1, 2], "GCN 层数必须为 1 或 2"
-
-        self.in_dim = in_dim
-
-        self.hidden_dim = hidden_dim
-
-        self.out_dim = out_dim
-
+        if num_layers < 1:
+            raise ValueError("GCN needs at least one propagation layer")
         self.num_layers = num_layers
-
-        self.dropout_rate = dropout
-
-        self.use_batch_norm = use_batch_norm
-
-        self.use_residual = use_residual
-
-        self.layer1 = GCNLayer(in_dim, hidden_dim, activation=activation)
-
-        if use_batch_norm:
-
-            self.bn1 = nn.LayerNorm(hidden_dim)
-
-        self.dropout1 = nn.Dropout(dropout)
-
-        if num_layers == 2:
-
-            self.layer2 = GCNLayer(hidden_dim, out_dim, activation=activation)
-
-            if use_batch_norm:
-
-                self.bn2 = nn.LayerNorm(out_dim)
-
-            self.dropout2 = nn.Dropout(dropout)
-
-        else:
-
-            self.layer2 = GCNLayer(hidden_dim, out_dim, activation="none")
-
-        if use_residual and in_dim == out_dim:
-
-            self.residual = True
-
-        else:
-
-            self.residual = False
+        self.residual = use_residual and in_dim == out_dim
+        self.layers = nn.ModuleList()
+        for i in range(num_layers):
+            width = out_dim if i == num_layers - 1 else hidden_dim
+            self.layers.append(GCNLayer(in_dim if i == 0 else hidden_dim, width, activation))
+        self.norms = nn.ModuleList(
+            nn.LayerNorm(layer.out_dim) if use_batch_norm else nn.Identity()
+            for layer in self.layers
+        )
+        self.dropout = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor, adj: torch.Tensor) -> torch.Tensor:
-
-        x_input = x
-
-        x = self.layer1(x, adj)
-
-        if self.use_batch_norm:
-
-            x = self.bn1(x)
-
-        x = self.dropout1(x)
-
-        if self.num_layers == 2:
-
-            x = self.layer2(x, adj)
-
-            if self.use_batch_norm:
-
-                x = self.bn2(x)
-
-            x = self.dropout2(x)
-
-        else:
-
-            x = self.layer2(x, adj)
-
-        if self.residual:
-
-            x = x + x_input
-
-        return x
+        initial = x
+        for layer, norm in zip(self.layers, self.norms):
+            x = self.dropout(norm(layer(x, adj)))
+        return x + initial if self.residual else x
 
 
 class DualGCN(nn.Module):

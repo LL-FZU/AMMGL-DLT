@@ -17,3 +17,5 @@ lnc-drug-1/
 *.blg
 *.out
 *.synctex.gz
+
+/results/

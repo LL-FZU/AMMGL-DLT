@@ -2,7 +2,7 @@ import os
 
 import sys
 
-import json
+import re
 
 import argparse
 
@@ -16,7 +16,7 @@ import torch
 sys.path.insert(0, os.path.dirname(__file__))
 
 
-from config import get_default_config
+from config import Config
 
 from data.dataset import LncDrugDataset
 
@@ -27,28 +27,28 @@ from models.full_model import FullModel
 
 def load_model(ckpt_path: str, device: torch.device) -> tuple:
 
-    ckpt = torch.load(ckpt_path, map_location=device)
+    ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
 
-    mc = ckpt["model_cfg"]
-
-    model = FullModel(
-        lnc_kmer2vec_dim=mc["lnc_kmer2vec_dim"],
-        lnc_pseknc_dim=mc["lnc_pseknc_dim"],
-        drug_maccs_dim=mc["drug_maccs_dim"],
-        drug_graph_dim=mc["drug_graph_dim"],
-        hidden_dim=mc["hidden_dim"],
-        feat_dim=mc["feat_dim"],
-        gcn_num_layers=mc["gcn_num_layers"],
-        gat_num_heads=mc["gat_num_heads"],
-        dropout=mc["dropout"],
-        gat_dropout=mc["gat_dropout"],
-        activation="relu",
-        use_residual=False,
-        decoder_num_layers=2,
-    ).to(device)
-
-    model.load_state_dict(ckpt["model_state"])
-
+    if ckpt.get("model_type", "full") != "full" or not all(ckpt.get("feature_mask", {}).values()):
+        raise ValueError("Candidate ranking requires a full-model checkpoint with all views")
+    params = dict(ckpt["model_cfg"])
+    state = ckpt["model_state"]
+    legacy = "protocol" not in ckpt
+    if legacy:
+        # Both legacy depth settings ran layer2. For depth 1 it had no activation or norm.
+        legacy_one = params["gcn_num_layers"] == 1
+        params["gcn_num_layers"] = 2
+        def rename(match):
+            group = "layers" if match[1] == "layer" else "norms"
+            return f".{group}.{int(match[2]) - 1}."
+        state = {re.sub(r"\.(layer|bn)([12])\.", rename, k) if k.startswith("dual_gcn.")
+                 else k: v for k, v in state.items()}
+    model = FullModel(**params).to(device)
+    if legacy and legacy_one:
+        for branch in (model.dual_gcn.lnc_gcn, model.dual_gcn.drug_gcn):
+            branch.layers[1].activation = None
+            branch.norms[1] = torch.nn.Identity()
+    model.load_state_dict(state)
     model.eval()
 
     return model, ckpt["best_t"], ckpt
@@ -74,7 +74,7 @@ def select_fold(model_dir: str, fold_arg: str) -> str:
 
         for f in ckpt_files:
 
-            ckpt = torch.load(os.path.join(model_dir, f), map_location="cpu")
+            ckpt = torch.load(os.path.join(model_dir, f), map_location="cpu", weights_only=True)
 
             auc = ckpt.get("val_auc", 0.0)
 
@@ -123,6 +123,7 @@ def predict_all(
 
     scores = np.zeros(N_lnc * N_drug, dtype=np.float32)
 
+    z_lnc, z_drug = model.encode(lnc_k, lnc_p, drg_m, drg_g, lnc_adj, drug_adj, train_ei)
     for start in range(0, len(lnc_idx_all), batch_size):
 
         end = min(start + batch_size, len(lnc_idx_all))
@@ -131,7 +132,7 @@ def predict_all(
 
         di = torch.from_numpy(drug_idx_all[start:end]).long().to(device)
 
-        logits = model(lnc_k, lnc_p, drg_m, drg_g, lnc_adj, drug_adj, train_ei, li, di)
+        logits = model.decoder(z_lnc[li], z_drug[di])
 
         scores[start:end] = torch.sigmoid(logits).cpu().numpy()
 
@@ -156,10 +157,7 @@ def main():
 
     parser.add_argument("--top_k", type=int, default=20, help="每个 lncRNA 输出 Top-K 未知预测")
 
-    parser.add_argument(
-        "--best_params", default=None, help="tune.py 输出的最优参数 JSON（用于重建图）"
-    )
-
+    parser.add_argument("--config", help="Optional data path overrides")
     args = parser.parse_args()
 
     os.makedirs(args.output_dir, exist_ok=True)
@@ -168,21 +166,7 @@ def main():
 
     print(f"[Device] {device}")
 
-    cfg = get_default_config()
-
-    if args.best_params:
-
-        with open(args.best_params, "r", encoding="utf-8") as f:
-
-            best = json.load(f)
-
-        p = best["params"]
-
-        cfg.graph.gip_gamma = p.get("gip_gamma", cfg.graph.gip_gamma)
-
-        cfg.graph.neg_sample_ratio = p.get(
-            "neg_sample_ratio", cfg.graph.neg_sample_ratio
-        )
+    cfg = Config.load(args.config) if args.config else Config()
 
     print("[Data] 加载特征...")
 
@@ -217,7 +201,8 @@ def main():
     print(f"[Model] 最优阈值 t*={best_t:.2f}, " f'test_metrics={ckpt_meta["test_metrics"]}')
 
     builder = GraphBuilder(
-        gip_gamma=cfg.graph.gip_gamma,
+        gip_gamma=ckpt_meta.get("graph_cfg", {}).get("gip_gamma", cfg.graph.gip_gamma),
+        similarity_threshold=ckpt_meta.get("graph_cfg", {}).get("similarity_threshold", cfg.graph.similarity_threshold),
         neg_sample_ratio=cfg.graph.neg_sample_ratio,
         n_splits=cfg.kfold.n_splits,
         verbose=False,
@@ -359,7 +344,7 @@ def main():
 
     best_df.to_csv(top50_path, index=False)
 
-    print(f"[Saved] 全局 Top-50 未知关联（去度偏差）：{top50_path}")
+    print(f"[Saved] Top-50 未知关联（每个 lncRNA 至多一条）：{top50_path}")
 
     print("\n[Top-50 未知关联预览（每个 lncRNA 仅取最高分）]")
 

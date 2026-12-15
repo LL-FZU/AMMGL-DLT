@@ -1,53 +1,42 @@
 # AMMGL-DLT
 
-This repository provides the implementation and processed benchmark data for
-AMMGL-DLT, an adaptive multimodal and multi-level graph learning framework for
-drug-lncRNA target relationship prediction.
+Adaptive multimodal and multi-level graph learning for candidate drug–lncRNA target association ranking.
 
-## Repository structure
+This revision evaluates a fixed configuration. It does not reuse Optuna results or regenerate historical scores. See [实验说明](EXPERIMENTS_ZH.md) for the protocol, output files and migration notes.
 
-- `code/`: model implementation, data loading, hyperparameter optimization,
-  training, ablation analysis, and prediction scripts.
-- `datasets/`: processed association matrix and precomputed feature matrices.
-- `requirements.txt`: Python package requirements.
+## Quick start
 
-## Data
-
-The processed benchmark data are included under `datasets/`:
-
-- `datasets/raw/lncrna_drug_01matrix_ENSEMBL_ID_776_115.csv`
-- `datasets/features/lncRNA/Kmer2vec/`
-- `datasets/features/lncRNA/pseknc/`
-- `datasets/features/drug/maccs/`
-- `datasets/features/drug/graph/`
-
-Default paths are configured relative to the repository root in
-`code/config.py`.
-
-## Installation
+Run from the repository root with Python 3.10+ and a recent PyTorch installation. The precomputed inputs under `datasets/` are sufficient. Use a new output directory per run.
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements-eval.txt
+python -m unittest discover -s tests -v
+python code/train_gcn.py --device cpu --epochs 2 --output_dir results/smoke
 ```
 
-## Model training
+The last command is only a smoke test. For the full repeated evaluation and separate validation-only diagnostics, run
 
 ```bash
-python code/train_gcn.py \
-  --model_type full \
-  --best_params results/tuning/best_params.json \
-  --device cuda \
-  --output_dir results/full_model
+python code/train_gcn.py --seeds 42 123 2024 3407 2026 --output_dir results/main
+python code/sensitivity_analysis.py --seed 42 --output_dir results/sensitivity
+python code/run_ablation.py --mode structure --seeds 42 123 2024 3407 2026 --output_dir results/ablations
+python code/paired_comparison.py results/main results/ablations/structure/gcn_all --output_dir results/paired_gcn
 ```
+
+By default training uses CUDA when available. Use `--device cpu` to force CPU. The paired example compares the full model with its GCN-only ablation. Independent methods must first run on the exported partitions.
+
+## Protocol
+
+- For each seed, draw a unique 1:1 pool from the complement of all known positives and partition both classes into five outer folds. Each pair is tested once in that repeat. Each outer development set has its own 75:25 training/validation split.
+- Build both GIP graphs and the bipartite graph exclusively from training positives. Select the checkpoint by inner validation AUPR (average precision) and the decision threshold by validation F1. Only then evaluate the outer test set.
+- The sensitivity script evaluates inner validation pairs only. The shaded ranges show descriptive sample SD across folds. Do not choose the main configuration using pooled fold plots.
+- All runs store pair IDs, split seeds, configuration, per-epoch training loss and validation scores. Main runs also store test predictions, thresholds, entity overlap counts, degree controls and checkpoints. The experimental protocol is association-level CV. It does not establish cold-start generalization.
+- GCN depth equals the number of propagations. The previous one-layer setting applied two propagations. MAGIF still passes the product and absolute difference of gated projections to its MLP. The four-term representation belongs to the pair decoder.
 
 ## Candidate ranking
 
 ```bash
-python code/predict.py \
-  --best_params results/tuning/best_params.json \
-  --model_dir results/full_model \
-  --output_dir results/prediction
+python code/predict.py --model_dir results/main/seed_42 --output_dir results/prediction
 ```
 
-The prediction script scores candidate drug-lncRNA pairs and exports ranked
-unknown relationships for downstream case-study analysis.
+Ranking uses all known edges for graph construction. This is a separate case study and must never be used to compute cross-validation metrics. Use only trusted checkpoints. For feature generation, the optional dependencies are listed in `requirements.txt`.

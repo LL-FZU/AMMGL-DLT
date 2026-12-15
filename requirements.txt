@@ -1,9 +1,3 @@
-numpy
-pandas
-scipy
-scikit-learn
-matplotlib
-torch
-optuna
+-r requirements-eval.txt
 gensim
-rdkit-pypi
+rdkit

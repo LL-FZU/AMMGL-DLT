@@ -1,12 +1,6 @@
 import numpy as np
 
-from typing import Tuple, List, Set, Dict, Optional
-
-from scipy.spatial.distance import pdist, squareform
-
-from scipy.special import expit
-
-import warnings
+from typing import Tuple, List, Dict, Optional
 
 
 class GIPGraphBuilder:
@@ -153,50 +147,16 @@ class NegativeSampler:
         random_state: int = 42,
     ) -> Tuple[np.ndarray, np.ndarray]:
 
-        np.random.seed(random_state)
-
-        lnc_idx, drug_idx = positive_edges
-
-        n_pos = len(lnc_idx)
-
-        n_neg = int(n_pos * self.neg_sample_ratio)
-
-        pos_set = set(zip(lnc_idx, drug_idx))
-
-        neg_lnc_idx = []
-
-        neg_drug_idx = []
-
-        attempts = 0
-
-        max_attempts = n_neg * 20
-
-        while len(neg_lnc_idx) < n_neg and attempts < max_attempts:
-
-            i = np.random.randint(0, n_lnc)
-
-            j = np.random.randint(0, n_drug)
-
-            if (i, j) not in pos_set:
-
-                neg_lnc_idx.append(i)
-
-                neg_drug_idx.append(j)
-
-            attempts += 1
-
-        if len(neg_lnc_idx) < n_neg:
-
-            warnings.warn(f"Warning: 只采样到 {len(neg_lnc_idx)} 个负样本，目标 {n_neg} 个")
-
-        if self.verbose:
-
-            print(f"[NegativeSampler] 采样 {len(neg_lnc_idx)} 个负样本（正样本 {n_pos} 个）")
-
-        return (
-            np.array(neg_lnc_idx, dtype=np.int64),
-            np.array(neg_drug_idx, dtype=np.int64),
-        )
+        """Sample unique unknowns from the complement of ALL known positives."""
+        flat = np.ravel_multi_index(positive_edges, (n_lnc, n_drug))
+        mask = np.ones(n_lnc * n_drug, dtype=bool)
+        mask[flat] = False
+        candidates = np.flatnonzero(mask)
+        size = int(len(flat) * self.neg_sample_ratio)
+        if not 0 < size <= len(candidates):
+            raise ValueError(f"Requested {size} negatives from {len(candidates)} unknown pairs")
+        sampled = np.random.default_rng(random_state).choice(candidates, size, replace=False)
+        return np.unravel_index(sampled, (n_lnc, n_drug))
 
 
 class KFoldSplitter:
@@ -223,68 +183,31 @@ class KFoldSplitter:
         val_ratio: float = 0.2,
     ) -> List[Dict]:
 
-        lnc_idx, drug_idx = positive_edges
-
-        n_edges = len(lnc_idx)
-
+        n = len(positive_edges[0])
+        if not 2 <= self.n_splits <= n or train_ratio <= 0 or val_ratio < 0:
+            raise ValueError("Invalid k-fold configuration")
+        # Use one permutation for all outer folds. Shuffle each inner pool separately.
+        order = np.arange(n)
+        rng = np.random.default_rng(self.random_state)
         if self.shuffle:
-
-            np.random.seed(self.random_state)
-
-            perm = np.random.permutation(n_edges)
-
-            lnc_idx = lnc_idx[perm]
-
-            drug_idx = drug_idx[perm]
-
-        fold_size = n_edges // self.n_splits
-
-        splits = []
-
-        for fold in range(self.n_splits):
-
-            test_start = fold * fold_size
-
-            test_end = test_start + fold_size if fold < self.n_splits - 1 else n_edges
-
-            test_lnc = lnc_idx[test_start:test_end]
-
-            test_drug = drug_idx[test_start:test_end]
-
-            train_val_lnc = np.concatenate([lnc_idx[:test_start], lnc_idx[test_end:]])
-
-            train_val_drug = np.concatenate(
-                [drug_idx[:test_start], drug_idx[test_end:]]
-            )
-
-            n_train_val = len(train_val_lnc)
-
-            n_train = int(n_train_val * train_ratio / (train_ratio + val_ratio))
-
-            train_lnc = train_val_lnc[:n_train]
-
-            train_drug = train_val_drug[:n_train]
-
-            val_lnc = train_val_lnc[n_train:]
-
-            val_drug = train_val_drug[n_train:]
-
-            splits.append(
-                {
-                    "fold": fold,
-                    "train_edges": (train_lnc, train_drug),
-                    "val_edges": (val_lnc, val_drug),
-                    "test_edges": (test_lnc, test_drug),
-                }
-            )
-
-            if self.verbose:
-
-                print(
-                    f"[Fold {fold}] train={len(train_lnc)}, val={len(val_lnc)}, test={len(test_lnc)}"
-                )
-
-        return splits
+            rng.shuffle(order)
+        chunks = np.array_split(order, self.n_splits)
+        result = []
+        for fold, test in enumerate(chunks):
+            pool = np.concatenate(chunks[:fold] + chunks[fold + 1:])
+            if self.shuffle:
+                rng.shuffle(pool)
+            n_val = round(len(pool) * val_ratio / (train_ratio + val_ratio))
+            if (val_ratio and not n_val) or n_val == len(pool):
+                raise ValueError("Too few pairs for a nonempty inner split")
+            indices = {"train": pool[n_val:], "val": pool[:n_val], "test": test}
+            result.append({
+                "fold": fold,
+                "indices": indices,
+                **{name + "_edges": tuple(x[idx] for x in positive_edges)
+                   for name, idx in indices.items()},
+            })
+        return result
 
 
 class GraphBuilder:
@@ -305,7 +228,7 @@ class GraphBuilder:
             neg_sample_ratio=neg_sample_ratio, verbose=verbose
         )
 
-        self.kfold_splitter = KFoldSplitter(n_splits=n_splits, verbose=verbose)
+        self.n_splits = n_splits
 
         self.similarity_threshold = similarity_threshold
 
@@ -324,7 +247,15 @@ class GraphBuilder:
 
         pos_edges = np.where(association_matrix > 0)
 
-        splits = self.kfold_splitter.split(pos_edges, train_ratio, val_ratio)
+        if self.neg_sampler.neg_sample_ratio != 1.0:
+            raise ValueError("The fixed evaluation protocol requires a 1:1 ratio")
+        if not np.isin(association_matrix, [0, 1]).all():
+            raise ValueError("Expected a binary association matrix")
+        split_seed, sample_seed = np.random.SeedSequence(random_state).spawn(2)
+        splitter = KFoldSplitter(self.n_splits, random_state=split_seed, verbose=self.verbose)
+        splits = splitter.split(pos_edges, train_ratio, val_ratio)
+        if not 0 <= fold_idx < self.n_splits:
+            raise ValueError("Fold index out of range")
 
         split_info = splits[fold_idx]
 
@@ -353,18 +284,19 @@ class GraphBuilder:
             train_edges, n_lnc, n_drug
         )
 
-        all_pos_lnc = np.concatenate([train_edges[0], val_edges[0], test_edges[0]])
-
-        all_pos_drug = np.concatenate([train_edges[1], val_edges[1], test_edges[1]])
-
-        all_pos_edges = (all_pos_lnc, all_pos_drug)
-
-        neg_edges = self.neg_sampler.sample_negative_edges(
-            all_pos_edges, n_lnc, n_drug, random_state=random_state
+        # A repeat has one fixed negative pool. Apply the same disjoint index
+        # partition to each class, so every pair is tested once per repeat.
+        negatives = self.neg_sampler.sample_negative_edges(
+            pos_edges, n_lnc, n_drug, random_state=sample_seed
         )
-
+        pairs = {}
+        for name, idx in split_info["indices"].items():
+            i, j = (np.concatenate((pos[idx], neg[idx]))
+                    for pos, neg in zip(pos_edges, negatives))
+            labels = np.repeat(np.array([1, 0], dtype=np.float32), len(idx))
+            pairs[name] = (i, j, labels)
         return {
-            "fold": fold_idx,
+            "pairs": pairs,
             "train_edges": train_edges,
             "val_edges": val_edges,
             "test_edges": test_edges,
@@ -372,5 +304,5 @@ class GraphBuilder:
             "lnc_graph": lnc_graph,
             "drug_graph": drug_graph,
             "bipartite_graph": bipartite_graph,
-            "neg_edges": neg_edges,
+            "neg_edges": negatives,
         }
