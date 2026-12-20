@@ -43,7 +43,7 @@ python code/within_drug.py results/degrees results/within_degrees
 - Build both GIP graphs and the bipartite graph exclusively from training positives. Select the checkpoint by inner validation AUPR (average precision) and the decision threshold by validation F1. Only then evaluate the outer test set.
 - The sensitivity script evaluates inner validation pairs only. The shaded ranges show descriptive sample SD across folds. Do not choose the main configuration using pooled fold plots.
 - All runs store pair IDs, split seeds, configuration, per-epoch training loss and validation scores. Main runs also store test predictions, thresholds, entity overlap counts, degree controls and checkpoints. The experimental protocol is association-level CV. It does not establish cold-start generalization.
-- GCN depth equals the number of propagations. The previous one-layer setting applied two propagations. MAGIF still passes the product and absolute difference of gated projections to its MLP. The four-term representation belongs to the pair decoder.
+- GCN depth equals the number of propagations. The previous one-layer setting applied two propagations. Each MAGIF module passes the two gated views, their product and their absolute difference to its MLP, in that order. With 128-dimensional views the input width is 512. The decoder applies the same four operations to the final lncRNA and drug embeddings. The uniform control freezes both views at equal weight for each entity type. Train the new architecture from scratch. For inference with earlier two-term checkpoints, predict.py pads the two direct-view blocks with zero weights.
 
 ## Candidate ranking
 
