@@ -20,7 +20,7 @@ from models.concat import NoMAGIFConcatModel
 from utils import set_seed
 
 MODELS = dict(full=FullModel, gcn=GCNModel, gat_only=GATOnlyModel,
-              baseline=BaselineModel, concat=NoMAGIFConcatModel)
+              baseline=BaselineModel, concat=NoMAGIFConcatModel, uniform=FullModel)
 FEATURES = ("lnc_kmer2vec", "lnc_pseknc", "drug_maccs", "drug_graph")
 METRICS = ("auc", "aupr", "f1", "precision", "recall", "mcc")
 
@@ -111,15 +111,21 @@ class GCNTrainer:
                       else m.gcn_dropout)
         if self.kind != "concat":
             params["feat_dim"] = m.magif_out_dim
-        if self.kind in ("gcn", "full"):
+        if self.kind in ("gcn", "full", "uniform"):
             params["gcn_num_layers"] = m.gcn_num_layers
             if g.propagation != "legacy":
                 params["use_residual"] = True
-        if self.kind in ("gat_only", "full"):
+        if self.kind in ("gat_only", "full", "uniform"):
             if supported:
                 params["stable_attention"] = True
             params.update(gat_num_heads=m.gat_num_heads, gat_dropout=m.gat_dropout)
         model = MODELS[self.kind](**params).to(self.device)
+        if self.kind == "uniform":
+            for branch in (model.dual_magif.lnc_magif, model.dual_magif.drug_magif):
+                for gate in (branch.gate1, branch.gate2):
+                    torch.nn.init.zeros_(gate.weight)
+                    torch.nn.init.zeros_(gate.bias)
+                    gate.requires_grad_(False)
         if self.kind in ("baseline", "concat"):
             a, b, c, d = self.features
 
@@ -127,7 +133,7 @@ class GCNTrainer:
                 return model(a[i], b[i], c[j], d[j])
         elif supported:
             matrix = torch.as_tensor(graph["train_association_matrix"], device=self.device)
-            args = (matrix, self.kind, g.gip_gamma, g.similarity_threshold)
+            args = (matrix, "full" if self.kind == "uniform" else self.kind, g.gip_gamma, g.similarity_threshold)
             fixed = context_inputs(*args)
 
             def forward(i, j):
@@ -137,10 +143,10 @@ class GCNTrainer:
                 return model(*self.features, *inputs, i, j)
         else:
             inputs = list(self.features)
-            if self.kind in ("gcn", "full"):
+            if self.kind in ("gcn", "full", "uniform"):
                 inputs.extend(torch.as_tensor(graph[key], device=self.device)
                               for key in ("lnc_graph", "drug_graph"))
-            if self.kind in ("gat_only", "full"):
+            if self.kind in ("gat_only", "full", "uniform"):
                 inputs.append(torch.as_tensor(graph["bipartite_graph"]["edge_index"],
                                               device=self.device, dtype=torch.long))
 

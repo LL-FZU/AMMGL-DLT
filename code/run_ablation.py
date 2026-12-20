@@ -35,6 +35,7 @@ def structure_experiments():
             "model_type": "gat_only",
             "feature_mask": deepcopy(fm),
         },
+        {"name": "uniform_all", "model_type": "uniform", "feature_mask": deepcopy(fm)},
         {"name": "full_all", "model_type": "full", "feature_mask": deepcopy(fm)},
     ]
 

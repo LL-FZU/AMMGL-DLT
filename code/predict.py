@@ -49,6 +49,13 @@ def load_model(ckpt_path: str, device: torch.device) -> tuple:
         for branch in (model.dual_gcn.lnc_gcn, model.dual_gcn.drug_gcn):
             branch.layers[1].activation = None
             branch.norms[1] = torch.nn.Identity()
+    # Historical checkpoints used only the product and absolute difference.
+    # Zero columns make the new direct-view inputs inert for those weights.
+    for name in ("lnc_magif", "drug_magif"):
+        key = f"dual_magif.{name}.fusion_mlp.0.weight"
+        weight = state[key]
+        if weight.shape[1] == 2 * weight.shape[0]:
+            state[key] = torch.cat([torch.zeros_like(weight), weight], dim=1)
     model.load_state_dict(state)
     model.eval()
 

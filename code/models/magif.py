@@ -65,7 +65,7 @@ class MAGIF(nn.Module):
 
         self.gate2 = nn.Linear(hidden_dim, 1)
 
-        interaction_dim = hidden_dim * 2
+        interaction_dim = hidden_dim * 4
 
         self.fusion_mlp = nn.Sequential(
             nn.Linear(interaction_dim, hidden_dim),
@@ -122,7 +122,10 @@ class MAGIF(nn.Module):
 
         interaction_diff = torch.abs(weighted_proj1 - weighted_proj2)
 
-        interaction = torch.cat([interaction_prod, interaction_diff], dim=1)
+        # Eq. (3) retains both weighted views alongside their two interactions.
+        interaction = torch.cat(
+            [weighted_proj1, weighted_proj2, interaction_prod, interaction_diff], dim=1
+        )
 
         fused = self.fusion_mlp(interaction)
 

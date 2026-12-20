@@ -45,7 +45,7 @@ python code/train_gcn.py --seeds 42 123 2024 3407 2026 --output_dir results/main
 
 | 模式 | 用途 |
 |---|---|
-| legacy | 复现 bf9a5fa 中的稠密 GIP、关闭 GCN 残差、沿用原注意力 |
+| legacy | 沿用 bf9a5fa 中的稠密 GIP、关闭 GCN 残差、沿用原注意力 |
 | residual | 仅在 GCN 输出端加回 MAGIF 属性表示 |
 | supported | 在 residual 基础上，使用有共同关联依据的归一化 GIP 图和逐节点逐头的稳定注意力 |
 | masked | 在 supported 基础上，每次训练先遮掉当前批次的全部待预测配对，再重建两侧 GIP 和二部图 |
@@ -100,7 +100,7 @@ python code/run_ablation.py --mode both --seeds 42 123 2024 3407 2026 --output_d
 
 敏感性分析逐项改变隐藏维度（32、64、128、256、512）、GCN 层数（1 至 4）、GAT 头数（1、2、4、8、16）和 Dropout（0 至 0.5，步长 0.1）。每个种子复用相同的内部样本，重复配置共享同一次训练。validation_folds.csv 的 source 字段指向实际运行目录。sensitivity.csv 和同名 PDF、PNG 展示验证集分数，阴影为各折样本标准差。与早停共用验证集，这些曲线只能作描述性分析。
 
-structure 包含直接拼接、属性基线、仅 GCN、仅 GAT 和完整模型。baseline_9grid 是属性基线上的九种输入组合，沿用原仓库的输入置零方式。代码保留了原 MAGIF 的两项交互输入。需要核对论文公式（3）。新版 GCN 的层数为实际传播次数，旧版的 1 层配置包含额外传播。旧结果与新版结果不能直接混用。
+structure 包含直接拼接、属性基线、仅 GCN、仅 GAT、固定等权门控和完整模型。baseline_9grid 是属性基线上的九种输入组合，沿用原仓库的输入置零方式。两侧 MAGIF 按公式（3）拼接 [q1, q2, q1 ⊙ q2, |q1 − q2|]。默认每项为 128 维，融合 MLP 输入 512 维，输出 128 维。等权对照（uniform）冻结两侧门控层的权重和偏置为零，保留四项拼接、图传播和目标边遮蔽。其余结构对照使用相同划分。predict.py 加载历史两项权重时将新增列置零，保留原有打分逻辑。四项模型需从头训练。新版 GCN 的层数为实际传播次数，旧版的 1 层配置包含额外传播。旧结果与新版结果不能直接混用。
 
 ## 配对比较
 
